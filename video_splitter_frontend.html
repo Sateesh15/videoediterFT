@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Splitter - Spring Boot</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .upload-section {
+            border: 2px dashed #ddd;
+            padding: 30px;
+            text-align: center;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+        .upload-section.dragover {
+            border-color: #007bff;
+            background-color: #f8f9fa;
+        }
+        input[type="file"] {
+            margin: 10px 0;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        input[type="number"] {
+            width: 100px;
+            padding: 8px;
+            margin: 0 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .progress {
+            width: 100%;
+            height: 20px;
+            background-color: #f0f0f0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+            display: none;
+        }
+        .progress-bar {
+            height: 100%;
+            background-color: #28a745;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 5px;
+            display: none;
+        }
+        .success {
+            background-color: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .segments-list {
+            margin-top: 20px;
+        }
+        .segment-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+            background-color: #f9f9f9;
+            margin-bottom: 5px;
+            border-radius: 5px;
+        }
+        .segment-info {
+            flex-grow: 1;
+        }
+        .segment-actions {
+            margin-left: 10px;
+        }
+        .download-btn {
+            background-color: #28a745;
+            font-size: 12px;
+            padding: 5px 10px;
+        }
+        .download-btn:hover {
+            background-color: #218838;
+        }
+        .status-info {
+            background-color: #e9ecef;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 Video Splitter</h1>
+        <p style="text-align: center; color: #666;">Upload a video and split it into 30-second segments</p>
+
+        <div class="upload-section" id="uploadSection">
+            <p>📁 Drag and drop a video file here or click to select</p>
+            <input type="file" id="videoFile" accept="video/*">
+            <br>
+            <label>
+                Segment Duration: 
+                <input type="number" id="segmentDuration" value="30" min="1" max="300"> seconds
+            </label>
+            <br><br>
+            <button onclick="uploadVideo()" id="uploadBtn">Split Video</button>
+        </div>
+
+        <div class="progress" id="progressBar">
+            <div class="progress-bar" id="progressBarFill"></div>
+        </div>
+
+        <div class="result" id="result"></div>
+
+        <div class="segments-list" id="segmentsList"></div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8085/api/video';
+        let currentVideoId = null;
+
+        // Drag and drop functionality
+        const uploadSection = document.getElementById('uploadSection');
+        const fileInput = document.getElementById('videoFile');
+
+        uploadSection.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadSection.classList.add('dragover');
+        });
+
+        uploadSection.addEventListener('dragleave', () => {
+            uploadSection.classList.remove('dragover');
+        });
+
+        uploadSection.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadSection.classList.remove('dragover');
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                fileInput.files = files;
+            }
+        });
+
+        uploadSection.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        async function uploadVideo() {
+            const file = fileInput.files[0];
+            const segmentDuration = document.getElementById('segmentDuration').value;
+
+            if (!file) {
+                showResult('Please select a video file', 'error');
+                return;
+            }
+
+            // Validate file type
+            if (!file.type.startsWith('video/')) {
+                showResult('Please select a valid video file', 'error');
+                return;
+            }
+
+            // Check file size (warn if > 1GB)
+            if (file.size > 1024 * 1024 * 1024) {
+                if (!confirm('File is larger than 1GB. Processing may take a long time. Continue?')) {
+                    return;
+                }
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('segmentDuration', segmentDuration);
+
+            // Show progress bar
+            showProgress(true);
+            setUploadButtonState(false);
+
+            try {
+                const response = await fetch(`${API_BASE}/split`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (response.ok && result.status === 'Success') {
+                    currentVideoId = result.videoId;
+                    showResult(`✅ Success! Video split into ${result.numberOfSegments} segments`, 'success');
+                    displaySegments(result);
+                } else {
+                    showResult(`❌ Error: ${result.message}`, 'error');
+                }
+            } catch (error) {
+                showResult(`❌ Network Error: ${error.message}`, 'error');
+            } finally {
+                showProgress(false);
+                setUploadButtonState(true);
+            }
+        }
+
+        function showResult(message, type) {
+            const resultDiv = document.getElementById('result');
+            resultDiv.className = `result ${type}`;
+            resultDiv.innerHTML = message;
+            resultDiv.style.display = 'block';
+        }
+
+        function showProgress(show) {
+            const progressBar = document.getElementById('progressBar');
+            progressBar.style.display = show ? 'block' : 'none';
+
+            if (show) {
+                // Simulate progress for upload
+                let progress = 0;
+                const interval = setInterval(() => {
+                    progress += Math.random() * 15;
+                    if (progress >= 90) {
+                        clearInterval(interval);
+                        progress = 90; // Stop at 90% until actual completion
+                    }
+                    updateProgress(progress);
+                }, 200);
+            }
+        }
+
+        function updateProgress(percentage) {
+            const progressBarFill = document.getElementById('progressBarFill');
+            progressBarFill.style.width = percentage + '%';
+        }
+
+        function setUploadButtonState(enabled) {
+            const uploadBtn = document.getElementById('uploadBtn');
+            uploadBtn.disabled = !enabled;
+            uploadBtn.textContent = enabled ? 'Split Video' : 'Processing...';
+        }
+
+        function displaySegments(result) {
+            const segmentsList = document.getElementById('segmentsList');
+
+            // Create header with video info
+            const headerInfo = `
+                <div class="status-info">
+                    <h3>📊 Video Information</h3>
+                    <p><strong>Original File:</strong> ${result.originalFileName}</p>
+                    <p><strong>Total Duration:</strong> ${formatDuration(result.totalDurationSeconds)}</p>
+                    <p><strong>Segments Created:</strong> ${result.numberOfSegments}</p>
+                    <p><strong>Segment Duration:</strong> ${result.segmentDurationSeconds} seconds</p>
+                    <p><strong>Video ID:</strong> ${result.videoId}</p>
+                </div>
+            `;
+
+            // Create segments list
+            let segmentsHtml = headerInfo + '<h3>📁 Video Segments</h3>';
+
+            result.segments.forEach(segment => {
+                segmentsHtml += `
+                    <div class="segment-item">
+                        <div class="segment-info">
+                            <strong>Segment ${segment.segmentNumber}</strong><br>
+                            <small>
+                                ${formatDuration(segment.startTimeSeconds)} - 
+                                ${formatDuration(segment.startTimeSeconds + segment.durationSeconds)} 
+                                (${segment.durationSeconds}s) • ${formatFileSize(segment.fileSizeBytes)}
+                            </small>
+                        </div>
+                        <div class="segment-actions">
+                            <button class="download-btn" onclick="downloadSegment('${segment.fileName}')">
+                                📥 Download
+                            </button>
+                        </div>
+                    </div>
+                `;
+            });
+
+            segmentsList.innerHTML = segmentsHtml;
+        }
+
+        function downloadSegment(fileName) {
+            const downloadUrl = `${API_BASE}/download/${fileName}`;
+            const link = document.createElement('a');
+            link.href = downloadUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        function formatDuration(seconds) {
+            const hours = Math.floor(seconds / 3600);
+            const minutes = Math.floor((seconds % 3600) / 60);
+            const secs = seconds % 60;
+
+            if (hours > 0) {
+                return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            } else {
+                return `${minutes}:${secs.toString().padStart(2, '0')}`;
+            }
+        }
+
+        function formatFileSize(bytes) {
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            if (bytes === 0) return '0 Bytes';
+            const i = Math.floor(Math.log(bytes) / Math.log(1024));
+            return Math.round(bytes / Math.pow(1024, i) * 100) / 100 + ' ' + sizes[i];
+        }
+
+        // File input change handler
+        fileInput.addEventListener('change', function() {
+            if (this.files[0]) {
+                const file = this.files[0];
+                uploadSection.innerHTML = `
+                    <p>📁 Selected: ${file.name}</p>
+                    <p>Size: ${formatFileSize(file.size)}</p>
+                    <p>Type: ${file.type}</p>
+                    <br>
+                    <label>
+                        Segment Duration: 
+                        <input type="number" id="segmentDuration" value="30" min="1" max="300"> seconds
+                    </label>
+                    <br><br>
+                    <button onclick="uploadVideo()" id="uploadBtn">Split Video</button>
+                    <button onclick="resetUpload()">Choose Different File</button>
+                `;
+            }
+        });
+
+        function resetUpload() {
+            fileInput.value = '';
+            uploadSection.innerHTML = `
+                <p>📁 Drag and drop a video file here or click to select</p>
+                <input type="file" id="videoFile" accept="video/*">
+                <br>
+                <label>
+                    Segment Duration: 
+                    <input type="number" id="segmentDuration" value="30" min="1" max="300"> seconds
+                </label>
+                <br><br>
+                <button onclick="uploadVideo()" id="uploadBtn">Split Video</button>
+            `;
+
+            // Re-bind event handlers
+            const newFileInput = document.getElementById('videoFile');
+            newFileInput.addEventListener('change', arguments.callee.caller);
+
+            document.getElementById('result').style.display = 'none';
+            document.getElementById('segmentsList').innerHTML = '';
+        }
+    </script>
+</body>
+</html>
